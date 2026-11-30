@@ -8,6 +8,10 @@
 `include "register_interface/typedef.svh"
 `include "register_interface/assign.svh"
 
+`ifndef ETH_GEN_DIR
+`define ETH_GEN_DIR "../../../gen"
+`endif
+
 module eth_idma_tb
  #(
   parameter int unsigned DataWidth           = 32'd64,
@@ -28,6 +32,7 @@ module eth_idma_tb
   /// timing parameters
   localparam time SYS_TCK       = 5ns;
   localparam time ETH_TCK       = 8ns;
+  localparam time RMII_TCK      = 20ns;  // 50 MHz RMII REF_CLK
   localparam time SYS_TA        = 2ns;
   localparam time SYS_TT        = 3ns;
 
@@ -71,6 +76,7 @@ module eth_idma_tb
   logic       s_rst_n;
   logic       done  = 0;
   logic       error_found = 0;
+  string      gen_dir;
 
   /// ethernet pads
   logic       eth_rxck;
@@ -80,6 +86,11 @@ module eth_idma_tb
   logic       eth_txctl;
   logic [3:0] eth_txd;
   logic       eth_tx_rstn, eth_rx_rstn;
+
+  /// RMII pads: the TX instance transmits on tx_*, the RX instance on rx_*
+  logic       rmii_ref_clk;
+  logic [1:0] rmii_tx_txd, rmii_rx_txd;
+  logic       rmii_tx_txen, rmii_rx_txen;
 
   logic [AW_REGBUS-1:0] tx_req_ready, tx_rsp_valid;
   logic [DW_REGBUS-1:0] rx_req_ready, rx_rsp_valid;
@@ -204,12 +215,21 @@ module eth_idma_tb
      /// Etherent Internal clocks
     .eth_clk125_i        ( s_clk_125MHz_0      ), // 125MHz in-phase
     .eth_clk125q_i       ( s_clk_125MHz_90     ), // 125 MHz with 90 phase shift
+`ifdef RMII
+    .phy_ref_clk_i       ( rmii_ref_clk        ),
+    .phy_rxd_i           ( rmii_rx_txd         ),
+    .phy_crs_dv_i        ( rmii_rx_txen        ),
+    .phy_rx_er_i         ( 1'b0                ),
+    .phy_txd_o           ( rmii_tx_txd         ),
+    .phy_tx_en_o         ( rmii_tx_txen        ),
+`else
     .phy_rx_clk_i        ( eth_rxck            ),
     .phy_rxd_i           ( eth_rxd             ),
     .phy_rx_ctl_i        ( eth_rxctl           ),
     .phy_tx_clk_o        ( eth_txck            ),
     .phy_txd_o           ( eth_txd             ),
     .phy_tx_ctl_o        ( eth_txctl           ),
+`endif
     .phy_resetn_o        ( eth_tx_rstn         ),
     .phy_intn_i          ( 1'b1                ),
     .phy_pme_i           ( 1'b1                ),
@@ -248,12 +268,21 @@ module eth_idma_tb
     .rst_ni           ( s_rst_n         ),
     .eth_clk125_i     ( s_clk_125MHz_0  ), // 125MHz in-phase
     .eth_clk125q_i    ( s_clk_125MHz_90 ), // 125 MHz with 90 phase shift
+`ifdef RMII
+    .phy_ref_clk_i    ( rmii_ref_clk    ),
+    .phy_rxd_i        ( rmii_tx_txd     ),
+    .phy_crs_dv_i     ( rmii_tx_txen    ),
+    .phy_rx_er_i      ( 1'b0            ),
+    .phy_txd_o        ( rmii_rx_txd     ),
+    .phy_tx_en_o      ( rmii_rx_txen    ),
+`else
     .phy_rx_clk_i     ( eth_txck        ),
     .phy_rxd_i        ( eth_txd         ),
     .phy_rx_ctl_i     ( eth_txctl       ),
     .phy_tx_clk_o     ( eth_rxck        ),
     .phy_txd_o        ( eth_rxd         ),
     .phy_tx_ctl_o     ( eth_rxctl       ),
+`endif
     .phy_resetn_o     ( eth_rx_rstn     ),
     .phy_intn_i       ( 1'b1            ),
     .phy_pme_i        ( 1'b1            ),
@@ -293,15 +322,27 @@ module eth_idma_tb
     end
   end
 
+  /// RMII REF_CLK generation (MAC-to-MAC: both sides share it, no PHY in between)
+  initial begin
+    while (!done) begin
+      rmii_ref_clk <= 1;
+      #(RMII_TCK/2);
+      rmii_ref_clk <= 0;
+      #(RMII_TCK/2);
+    end
+  end
+
   initial begin
 
     @(posedge s_rst_n);
     @(posedge s_clk);
 
-    //$readmemh("../../../gen/rx_mem_init.vmem", i_rx_axi_sim_mem.mem);
-    //$readmemh("../../../gen/eth_frame.vmem", i_tx_axi_sim_mem.mem);
-    $readmemh("/scratch/chaol/eth-fix/pulp-ethernet/gen/rx_mem_init.vmem", i_rx_axi_sim_mem.mem);
-    $readmemh("/scratch/chaol/eth-fix/pulp-ethernet/gen/eth_frame.vmem", i_tx_axi_sim_mem.mem);
+    // Folder of the .vmem files: +ETH_GEN_DIR=<path> (the Makefile passes it),
+    // otherwise `ETH_GEN_DIR (default: relative to target/sim/vsim)
+    gen_dir = `ETH_GEN_DIR;
+    void'($value$plusargs("ETH_GEN_DIR=%s", gen_dir));
+    $readmemh({gen_dir, "/rx_mem_init.vmem"}, i_rx_axi_sim_mem.mem);
+    $readmemh({gen_dir, "/eth_frame.vmem"}, i_tx_axi_sim_mem.mem);
 
     /// TX eth configs
     reg_drv_tx.send_write( 'h00, 32'h00890702, 'hf, reg_error); //lower 32bits of MAC address

@@ -43,11 +43,20 @@ module eth_idma_wrap #(
 )(
   input  logic                    clk_i,
   input  logic                    rst_ni,
-  /// Etherent clocks
+  /// Etherent clocks (RGMII only, unused with RMII)
   input  logic                    eth_clk125_i,
   input  logic                    eth_clk125q_i,
   /// Only for Genesys2 delay control
   input  logic                    eth_clk200_i,
+`ifdef RMII
+  /// Ethernet: 10/100 RMII
+  input  logic                    phy_ref_clk_i,  // 50 MHz REF_CLK, shared by PHY and MAC
+  input  logic    [1:0]           phy_rxd_i,
+  input  logic                    phy_crs_dv_i,
+  input  logic                    phy_rx_er_i,    // tie to 0 if the PHY has no RX_ER
+  output logic    [1:0]           phy_txd_o,
+  output logic                    phy_tx_en_o,
+`else
   /// Ethernet: 1000BASE-T RGMII
   input  logic                    phy_rx_clk_i,
   input  logic    [3:0]           phy_rxd_i,
@@ -55,6 +64,7 @@ module eth_idma_wrap #(
   output logic                    phy_tx_clk_o,
   output logic    [3:0]           phy_txd_o,
   output logic                    phy_tx_ctl_o,
+`endif
   output logic                    phy_resetn_o,
   input  logic                    phy_intn_i,
   input  logic                    phy_pme_i,
@@ -84,11 +94,21 @@ module eth_idma_wrap #(
   eth_idma_reg2hw_t reg2hw, reg2hw_eth; // Write
   eth_idma_hw2reg_t hw2reg, hw2reg_eth; // Read
 
+  // Ethernet side clocks:
+  //   eth_tx_clk: MAC transmit side (destination of the TX CDC FIFO)
+  //   phy_rx_clk: MAC receive side  (source of the RX CDC FIFO)
+  logic eth_tx_clk;
   logic phy_rx_clk;
 
   (* mark_debug = "true" *) logic req_valid_sync, req_valid;
 
-  assign phy_rx_clk   = phy_rx_clk_i;
+`ifdef RMII
+  assign eth_tx_clk = phy_ref_clk_i;  // RMII: one 50 MHz REF_CLK for TX and RX
+  assign phy_rx_clk = phy_ref_clk_i;
+`else
+  assign eth_tx_clk = eth_clk125_i;   // RGMII: TX on the internal 125 MHz,
+  assign phy_rx_clk = phy_rx_clk_i;   //        RX on the clock from the PHY
+`endif
 
   eth_idma_reg_top #(
     .reg_req_t(reg_req_t),
@@ -377,15 +397,23 @@ module eth_idma_wrap #(
     .hw2reg_itf_t       (  eth_idma_hw2reg_t )
   ) i_eth_top (
     .rst_ni             (  rst_ni            ),
-    .clk_i              (  eth_clk125_i      ),
+    .clk_i              (  eth_tx_clk        ),
     .clk90_int          (  eth_clk125q_i     ),
     .clk200_int         (  eth_clk200_i      ),
+`ifdef RMII
+    .phy_rxd            (  phy_rxd_i         ),
+    .phy_crs_dv         (  phy_crs_dv_i      ),
+    .phy_rx_er          (  phy_rx_er_i       ),
+    .phy_txd            (  phy_txd_o         ),
+    .phy_tx_en          (  phy_tx_en_o       ),
+`else
     .phy_rx_clk         (  phy_rx_clk        ),
     .phy_rxd            (  phy_rxd_i         ),
     .phy_rx_ctl         (  phy_rx_ctl_i      ),
     .phy_tx_clk         (  phy_tx_clk_o      ),
     .phy_txd            (  phy_txd_o         ),
     .phy_tx_ctl         (  phy_tx_ctl_o      ),
+`endif
     .phy_reset_n        (  phy_resetn_o      ),
     .phy_int_n          (  phy_intn_i        ),
     .phy_pme_n          (  phy_pme_i         ),
@@ -512,7 +540,7 @@ module eth_idma_wrap #(
     .src_valid_i    ( idma_axis_write_req.tvalid ),
     .src_ready_o    ( idma_axis_write_rsp.tready ),
     .dst_rst_ni     ( rst_ni                     ),
-    .dst_clk_i      ( eth_clk125_i               ),
+    .dst_clk_i      ( eth_tx_clk                 ),
     .dst_data_o     ( eth_axis_tx_req.t          ),
     .dst_valid_o    ( eth_axis_tx_req.tvalid     ),
     .dst_ready_i    ( eth_axis_tx_rsp.tready     )

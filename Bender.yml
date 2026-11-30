@@ -22,6 +22,7 @@ sources:
   - gen/eth_idma_reg_top.sv
   - rtl/axis_gmii_rx.sv
   - rtl/axis_gmii_tx.sv
+  - rtl/rmii_phy_if.sv
    # Level 1
   - rtl/eth_mac_1g_rgmii_fifo.sv
   - rtl/eth_mac_1g_rgmii.sv
@@ -34,6 +35,7 @@ sources:
   - rtl/rgmii_soc.sv
   - rtl/ssio_ddr_in.sv
    # Level 2
+  - rtl/rmii_soc.sv
   - rtl/framing_top.sv
   - rtl/eth_top.sv
   - rtl/eth_idma_wrap.sv

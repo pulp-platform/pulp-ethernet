@@ -15,7 +15,7 @@
 # Author: Alessandro Ottaviano <aottaviano@iis.ee.ethz.ch>
 
 BENDER ?= bender
-QUESTA ?= questa-2023.4
+QUESTA ?= $(shell command -v questa-2023.4 > /dev/null 2>&1 && echo questa-2023.4)
 TBENCH ?= eth_idma_tb
 DUT    ?= eth_idma_wrap
 
@@ -36,6 +36,17 @@ else
 	RUN_AND_EXIT := run -all; exit
 endif
 
+VSIM_FLAGS += +ETH_GEN_DIR=$(ETH_ROOT)/gen
+
+RMII     ?= 0
+RMII_10M ?= 0
+ETH_DEFINES :=
+ifeq ($(RMII_10M),1)
+	ETH_DEFINES += -D RMII -D RMII_10M
+else ifeq ($(RMII),1)
+	ETH_DEFINES += -D RMII
+endif
+
 ######################
 # Nonfree components #
 ######################
@@ -54,8 +65,10 @@ eth-nonfree-init:
 # Simulation #
 ##############                            
 
+.PHONY: $(ETH_ROOT)/target/sim/vsim/compile.eth.tcl
+
 $(ETH_ROOT)/target/sim/vsim/compile.eth.tcl: Bender.yml
-	$(BENDER) script vsim -t test -t rtl -t snitch_cluster \
+	$(BENDER) script vsim -t test -t rtl -t snitch_cluster $(ETH_DEFINES) \
 	--vlog-arg="-svinputport=compat" \
 	--vlog-arg="-override_timescale 1ns/1ps" \
 	--vlog-arg="-suppress 2583" > $@

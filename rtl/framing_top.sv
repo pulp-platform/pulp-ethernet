@@ -9,12 +9,20 @@ module framing_top #(
   /// regbus address width
   parameter int AW_REGBUS          = 4
 ) (
-  // Internal 125 MHz clock
+  // Internal clock: 125 MHz for RGMII, the 50 MHz REF_CLK for RMII
   input  wire                 clk_i        ,
   input  wire                 rst_ni       ,
-  input  wire                 clk90_int    ,
-  input  wire                 clk200_int   ,
+  input  wire                 clk90_int    , // RGMII only
+  input  wire                 clk200_int   , // RGMII only
 
+`ifdef RMII
+  // Ethernet: 10/100 RMII, everything on clk_i (REF_CLK)
+  (* mark_debug = "true" *) input  wire     [1:0]       phy_rxd      ,
+  (* mark_debug = "true" *) input  wire                 phy_crs_dv   ,
+  input  wire                 phy_rx_er    ,
+  output wire     [1:0]       phy_txd      ,
+  output wire                 phy_tx_en    ,
+`else
   // Ethernet: 1000BASE-T RGMII
   (* mark_debug = "true" *) input  wire                 phy_rx_clk   ,
   (* mark_debug = "true" *) input  wire     [3:0]       phy_rxd      ,
@@ -22,6 +30,7 @@ module framing_top #(
   output wire                 phy_tx_clk   ,
   output wire     [3:0]       phy_txd      ,
   output wire                 phy_tx_ctl   ,
+`endif
   output wire                 phy_reset_n  ,
   input  wire                 phy_int_n    ,
   input  wire                 phy_pme_n    ,
@@ -76,6 +85,14 @@ module framing_top #(
   logic [6:0] rx_axis_tuser_pipe;
   logic [7:0] rx_axis_tdata_pipe [6:0];
 
+  // Clock of the received data (MAC RX output and the RX logic below)
+  logic mac_rx_clk;
+`ifdef RMII
+  assign mac_rx_clk = clk_i;       // RMII: TX and RX share REF_CLK
+`else
+  assign mac_rx_clk = phy_rx_clk;  // RGMII: RX clock comes from the PHY
+`endif
+
   assign tx_busy_o = tx_busy;
   assign mac_address = {reg2hw_i.machi.upper_addr.q, reg2hw_i.low_addr.q};
   assign promiscuous = reg2hw_i.machi.promiscuous.q;
@@ -106,15 +123,15 @@ module framing_top #(
     .STAGES     ( 32'd3      ),
     .ResetValue ( 1'b0       )
   ) i_rsp_sync (
-    .clk_i    ( phy_rx_clk   ),
+    .clk_i    ( mac_rx_clk   ),
     .rst_ni   ( rst_ni       ),
     .serial_i ( rsp_valid_i  ),
     .serial_o ( rsp_valid    )
   );
 
   // Convert synchronized toggle (or stretched edge) into a single-cycle
-  // phy_rx_clk clear pulse so short back-to-back frames are never overridden.
-  always_ff @(posedge phy_rx_clk or negedge rst_ni) begin
+  // mac_rx_clk clear pulse so short back-to-back frames are never overridden.
+  always_ff @(posedge mac_rx_clk or negedge rst_ni) begin
     if (!rst_ni) begin
       rsp_valid_q <= 1'b0;
     end else begin
@@ -123,7 +140,7 @@ module framing_top #(
   end
   assign rsp_pulse = rsp_valid ^ rsp_valid_q;
 
-  always_ff @(posedge phy_rx_clk or negedge rst_ni) begin
+  always_ff @(posedge mac_rx_clk or negedge rst_ni) begin
     if(!rst_ni) begin
       byte_sync        <= 1'b0;
       buf_busy         <= 1'b0;
@@ -186,7 +203,7 @@ module framing_top #(
   end
 
   // MAC Address Validation and IRQ Handling with conditional
-  always_ff @(posedge phy_rx_clk or negedge rst_ni) begin
+  always_ff @(posedge mac_rx_clk or negedge rst_ni) begin
     if(!rst_ni) begin
       sync    <= 1'b0;
       eth_irq <= 1'b0;
@@ -222,6 +239,29 @@ module framing_top #(
     end
   end
 
+`ifdef RMII
+  // RMII line speed. RMII has no in-band speed detection: it must match what
+  // the PHY negotiated (read it via MDIO). Default 100 Mb/s; compile with
+  // +define+RMII_10M for 10 Mb/s.
+`ifdef RMII_10M
+  localparam bit RmiiSpeed100M = 1'b0;
+`else
+  localparam bit RmiiSpeed100M = 1'b1;
+`endif
+
+  rmii_soc i_rmii_soc (
+    .clk_i         (clk_i               ),
+    .rst_i         (~rst_ni             ),
+    .speed_100_i   (RmiiSpeed100M       ),
+
+    // Ethernet: 10/100 RMII
+    .phy_rxd       (phy_rxd             ),
+    .phy_crs_dv    (phy_crs_dv          ),
+    .phy_rx_er     (phy_rx_er           ),
+    .phy_txd       (phy_txd             ),
+    .phy_tx_en     (phy_tx_en           ),
+    .phy_reset_n   (phy_reset_n         ),
+`else
   rgmii_soc rgmii_soc1 (
     .rst_int       (~rst_ni             ),
     .clk_int       (clk_i               ),
@@ -238,6 +278,7 @@ module framing_top #(
     .phy_reset_n   (phy_reset_n         ),
     .phy_int_n     (phy_int_n           ),
     .phy_pme_n     (phy_pme_n           ),
+`endif
 
     // TX ready signal
     .mac_gmii_tx_en(mac_gmii_tx_en      ),

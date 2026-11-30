@@ -32,11 +32,19 @@ module eth_top #(
   parameter type hw2reg_itf_t            = logic
 
 ) (
-  // Internal 125 MHz clock
+  // Internal clock: 125 MHz for RGMII, the 50 MHz REF_CLK for RMII
   input  wire                                  clk_i        ,
   input  wire                                  rst_ni       ,
-  input  wire                                  clk90_int    ,
-  input  wire                                  clk200_int   ,
+  input  wire                                  clk90_int    , // RGMII only
+  input  wire                                  clk200_int   , // RGMII only
+`ifdef RMII
+  // Ethernet: 10/100 RMII, everything on clk_i (REF_CLK)
+  input  wire     [1:0]                        phy_rxd      ,
+  input  wire                                  phy_crs_dv   ,
+  input  wire                                  phy_rx_er    ,
+  output wire     [1:0]                        phy_txd      ,
+  output wire                                  phy_tx_en    ,
+`else
   // Ethernet: 1000BASE-T RGMII
   input  wire                                  phy_rx_clk   ,
   input  wire     [3:0]                        phy_rxd      ,
@@ -44,6 +52,7 @@ module eth_top #(
   output wire                                  phy_tx_clk   ,
   output wire     [3:0]                        phy_txd      ,
   output wire                                  phy_tx_ctl   ,
+`endif
   output wire                                  phy_reset_n  ,
   input  wire                                  phy_int_n    ,
   input  wire                                  phy_pme_n    ,
@@ -67,6 +76,14 @@ module eth_top #(
   output logic                                 tx_busy_o    ,
   output logic                                 sync_o
 );
+
+// Clock of the received data
+  logic mac_rx_clk;
+`ifdef RMII
+  assign mac_rx_clk = clk_i;       // RMII: TX and RX share REF_CLK
+`else
+  assign mac_rx_clk = phy_rx_clk;  // RGMII: RX clock comes from the PHY
+`endif
 
 // ---------------- axis streams for the framing module ----------------------
   localparam int unsigned FramingDataWidth = 8;
@@ -101,6 +118,14 @@ module eth_top #(
     .clk_i          ( clk_i       ),
     .clk90_int      ( clk90_int   ),
     .clk200_int     ( clk200_int  ),
+`ifdef RMII
+    // Ethernet: 10/100 RMII
+    .phy_rxd        ( phy_rxd     ),
+    .phy_crs_dv     ( phy_crs_dv  ),
+    .phy_rx_er      ( phy_rx_er   ),
+    .phy_txd        ( phy_txd     ),
+    .phy_tx_en      ( phy_tx_en   ),
+`else
     // Ethernet: 1000BASE-T RGMII
     .phy_rx_clk     ( phy_rx_clk  ),
     .phy_rxd        ( phy_rxd     ),
@@ -108,6 +133,7 @@ module eth_top #(
     .phy_tx_clk     ( phy_tx_clk  ),
     .phy_txd        ( phy_txd     ),
     .phy_tx_ctl     ( phy_tx_ctl  ),
+`endif
     .phy_reset_n    ( phy_reset_n ),
     .phy_int_n      ( phy_int_n   ),
     .phy_pme_n      ( phy_pme_n   ),
@@ -165,7 +191,7 @@ module eth_top #(
     .axi_stream_out_req_t  ( axi_stream_req_t ),
     .axi_stream_out_rsp_t  ( axi_stream_rsp_t )
   ) i_axi_stream_dw_upsizer (
-    .clk_i     ( phy_rx_clk        ),
+    .clk_i     ( mac_rx_clk        ),
     .rst_ni    ( rst_ni            ),
     .in_req_i  ( s_framing_rx_req  ),
     .in_rsp_o  ( s_framing_rx_rsp  ),
